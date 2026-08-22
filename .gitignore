@@ -1,0 +1,16 @@
+node_modules/
+dist/
+build/
+coverage/
+*.local
+.env
+.env.*
+!.env.example
+*.log
+npm-debug.log*
+.DS_Store
+data/*.db
+data/*.db-journal
+playwright-report/
+test-results/
+.vite/
