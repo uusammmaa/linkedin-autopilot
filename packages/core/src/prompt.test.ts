@@ -46,6 +46,19 @@ describe("buildDraftPrompt", () => {
     expect(system).toContain("Do not fabricate specifics");
   });
 
+  it("spells the no-fabrication rule out concretely", () => {
+    // Measured, not decorative. Stating the rule abstractly left haiku
+    // inventing a figure in every draft and sonnet in one out of six; naming
+    // the failure with examples took haiku to 1 and sonnet to 0. See
+    // scripts/model-eval.ts. Weakening this back to a one-liner regresses
+    // output quality on every model, so it is pinned here.
+    const { system } = buildDraftPrompt(brief, emptyPlaybook());
+    expect(system).toContain("must come\nfrom the brief");
+    expect(system).toContain('not "a 45-minute session"');
+    expect(system).toContain('not "$4,200 a month"');
+    expect(system).toContain("published under their name");
+  });
+
   it("asks for the requested number of variants, with correct grammar", () => {
     expect(buildDraftPrompt({ ...brief, variants: 1 }, emptyPlaybook()).user).toContain(
       "Write 1 variant.",
