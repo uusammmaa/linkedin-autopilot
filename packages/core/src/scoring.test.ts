@@ -174,3 +174,43 @@ describe("scoreCorpus", () => {
     expect(forward[1]!.index).toBe(backward[0]!.index);
   });
 });
+
+describe("posts with no impressions yet", () => {
+  // A post published an hour ago has recorded metrics of zero, which sits at
+  // the very bottom of the transformed scale and is indistinguishable from a
+  // post that was seen a thousand times and ignored. It has not failed; it
+  // has not been asked.
+  it("is excluded from the corpus rather than scored as a failure", () => {
+    const scored = scoreCorpus([
+      post("fresh", "Just published.", metrics({ impressions: 0 })),
+      post("a", "Measured.", metrics({ impressions: 1000, reactions: 10 })),
+      post("b", "Measured.", metrics({ impressions: 1000, reactions: 20 })),
+    ]);
+
+    expect(scored.map((s) => s.id)).toEqual(["a", "b"]);
+  });
+
+  it("does not drag the distribution the other posts are measured against", () => {
+    const real = [
+      post("a", "Measured.", metrics({ impressions: 1000, reactions: 10 })),
+      post("b", "Measured.", metrics({ impressions: 1000, reactions: 20 })),
+    ];
+    const withFresh = [post("fresh", "Just published.", metrics({ impressions: 0 })), ...real];
+
+    expect(scoreCorpus(withFresh).map((s) => s.index)).toEqual(
+      scoreCorpus(real).map((s) => s.index),
+    );
+  });
+
+  it("keeps a genuine zero-engagement post, which is a real data point", () => {
+    // Seen by 900 people and ignored is exactly the kind of result the
+    // playbook needs to learn from.
+    const scored = scoreCorpus([
+      post("flop", "Nobody cared.", metrics({ impressions: 900 })),
+      post("hit", "They cared.", metrics({ impressions: 900, reactions: 90 })),
+    ]);
+
+    expect(scored).toHaveLength(2);
+    expect(scored[0]!.index).toBeLessThan(scored[1]!.index);
+  });
+});

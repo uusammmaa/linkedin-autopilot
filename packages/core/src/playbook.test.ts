@@ -254,3 +254,71 @@ describe("predictIndex", () => {
     expect(stacked).toBeLessThanOrEqual(100);
   });
 });
+
+describe("predictIndex does not saturate", () => {
+  // A corpus where six correlated features all co-occur in the winners:
+  // question hook, short, list, airy, CTA, first person. Summing raw lifts
+  // over these pinned every decent draft to exactly 100, which made the
+  // predictor useless for its actual job of ranking two drafts.
+  const strongBody = "Why did I stop?\n\nI cut three things:\n\n- one\n- two\n- three\n\nWhat would you cut?";
+  const weakBody = "y".repeat(1600);
+
+  const correlated = buildPlaybook([
+    ...Array.from({ length: 10 }, (_, i) => scored(`w${i}`, strongBody, 70)),
+    ...Array.from({ length: 10 }, (_, i) => scored(`o${i}`, weakBody, 30)),
+  ]);
+
+  it("leaves headroom above a strong draft instead of pinning it to 100", () => {
+    const prediction = predictIndex(extractFeatures(strongBody), correlated);
+    expect(prediction).toBeGreaterThan(correlated.overallMean);
+    expect(prediction).toBeLessThan(100);
+  });
+
+  it("leaves headroom below a weak draft instead of pinning it to 0", () => {
+    const prediction = predictIndex(extractFeatures(weakBody), correlated);
+    expect(prediction).toBeLessThanOrEqual(correlated.overallMean);
+    expect(prediction).toBeGreaterThan(0);
+  });
+
+  it("can still rank two good drafts against each other", () => {
+    // The whole point of the predictor. Both are decent; one carries more of
+    // what worked.
+    const better = predictIndex(extractFeatures(strongBody), correlated);
+    const fewer = predictIndex(extractFeatures("Why did I stop?\n\nI just did."), correlated);
+    expect(better).not.toBe(fewer);
+  });
+
+  it("grows sub-linearly as more good signals pile up", () => {
+    const one = predictIndex(extractFeatures("Why did I stop?"), correlated);
+    const many = predictIndex(extractFeatures(strongBody), correlated);
+    const gain = many - one;
+
+    // More agreeing signals should help...
+    expect(many).toBeGreaterThanOrEqual(one);
+    // ...but five extra correlated features must not be worth five times one.
+    expect(gain).toBeLessThan(5 * Math.max(1, one - correlated.overallMean));
+  });
+
+  it("ignores sub-threshold noise from features the playbook has no opinion on", () => {
+    // Fifteen features each contributing a fraction of a point used to add up
+    // to a confident-looking number built entirely from nothing.
+    const noise = buildPlaybook([
+      scored("a", "Why? A short one.", 51),
+      scored("b", "A flat one instead.", 50),
+      scored("c", "Why? Another short one.", 50),
+      scored("d", "Another flat one.", 51),
+    ]);
+    expect(predictIndex(extractFeatures("Why? Anything."), noise)).toBe(
+      Math.round(noise.overallMean),
+    );
+  });
+
+  it("uses deviation from the corpus mean, which is about half the lift", () => {
+    const hook = entry(correlated, "hook_question");
+    expect(Math.abs(hook.adjustedDeviation)).toBeCloseTo(Math.abs(hook.adjustedLift) / 2, 6);
+  });
+
+  it("falls back to the corpus mean when nothing applies", () => {
+    expect(predictIndex(extractFeatures("Nothing notable."), emptyPlaybook())).toBe(50);
+  });
+});

@@ -164,3 +164,30 @@ describe("isPresent", () => {
     expect(isPresent(PRESENCE_THRESHOLD - 0.001)).toBe(false);
   });
 });
+
+describe("regressions", () => {
+  it("scores a curly apostrophe the same as a straight one", () => {
+    // LinkedIn's composer, Word and most model output emit U+2019. Without
+    // folding, the same post scores differently depending on where it was
+    // typed, and the historical corpus gets labelled by text editor.
+    expect(extractFeatures("Don’t do this.").hook_contrarian).toBe(1);
+    expect(extractFeatures("Don't do this.").hook_contrarian).toBe(1);
+    expect(extractFeatures("I’ve shipped it.").hook_personal).toBe(1);
+    expect(extractFeatures("What’s your take?")).toEqual(extractFeatures("What's your take?"));
+  });
+
+  it("still finds the call to action behind trailing hashtags and links", () => {
+    // The house style tells the generator to put hashtags at the very end, so
+    // a two-line hashtag sign-off used to push the CTA out of the window.
+    expect(extractFeatures("A point.\n\nWhat do you think?\n\n#hiring\n#remote").call_to_action).toBe(1);
+    expect(extractFeatures("A point.\n\nWhat do you think?\n\nhttps://example.com").call_to_action).toBe(1);
+  });
+
+  it("does not call an unbroken post airy just because it is short", () => {
+    // Otherwise this feature is a near-duplicate of length_short, and two
+    // correlated features double-count in the prediction.
+    expect(extractFeatures("y".repeat(100)).airy_formatting).toBe(0);
+    expect(extractFeatures("Short line.").airy_formatting).toBe(0);
+    expect(extractFeatures("One line.\n\nTwo line.").airy_formatting).toBeGreaterThan(0);
+  });
+});

@@ -24,14 +24,22 @@ export const DraftVariantSchema = z.object({
 export type DraftVariant = z.infer<typeof DraftVariantSchema>;
 
 export const DraftResponseSchema = z.object({
-  variants: z.array(DraftVariantSchema),
+  // At least one, so an empty reply is a parse failure the caller can retry
+  // rather than an empty draft list rendered as if it were a result.
+  variants: z.array(DraftVariantSchema).min(1),
 });
 export type DraftResponse = z.infer<typeof DraftResponseSchema>;
 
 /** The model's opinion on a draft, before it is published. */
 export const CritiqueSchema = z.object({
-  /** Predicted 0-100 index, on the same scale as measured posts. */
-  predictedIndex: z.number(),
+  /**
+   * Predicted 0-100 index, on the same scale as measured posts. Bounded here
+   * rather than only documented: structured outputs constrain generation, so
+   * stating the range makes the model produce a value in it, and an
+   * out-of-range score would otherwise flow straight into comparisons against
+   * `toIndex()` output, which is clamped.
+   */
+  predictedIndex: z.number().int().min(0).max(100),
   verdict: z.enum(["ship", "revise", "rework"]),
   strengths: z.array(z.string()),
   risks: z.array(z.string()),

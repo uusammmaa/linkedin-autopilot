@@ -125,18 +125,41 @@ export interface ScoredPost {
 }
 
 /**
+ * Impressions below this and the post is treated as not yet measured.
+ *
+ * A post published an hour ago has real, recorded metrics of zero — and
+ * `engagementRate` returns 0 for it, which sits at the very bottom of the
+ * transformed scale, indistinguishable from a post that was seen a thousand
+ * times and ignored. Left in the corpus it does two kinds of damage: it drags
+ * the mean and standard deviation everyone else is measured against, and the
+ * playbook then attributes that fake failure to whatever the fresh post
+ * happened to do. A post that has not been served yet has not failed; it has
+ * not been asked.
+ */
+export const MIN_IMPRESSIONS_TO_SCORE = 1;
+
+/** Whether a post has been seen by enough people to have told us anything. */
+export function isMeasurable(post: MeasuredPost): boolean {
+  return post.metrics.impressions >= MIN_IMPRESSIONS_TO_SCORE;
+}
+
+/**
  * Score a whole corpus at once. The distribution is derived from the same
  * posts being scored, so this is a self-relative ranking — adding a post
  * changes everyone's score slightly, which is intended.
+ *
+ * Posts with no impressions yet are dropped rather than scored, so the result
+ * may be shorter than the input.
  */
 export function scoreCorpus(
   posts: readonly MeasuredPost[],
   weights: EngagementWeights = DEFAULT_WEIGHTS,
 ): ScoredPost[] {
-  const rates = posts.map((post) => engagementRate(post.metrics, weights));
+  const measurable = posts.filter(isMeasurable);
+  const rates = measurable.map((post) => engagementRate(post.metrics, weights));
   const distribution = buildDistribution(rates);
 
-  return posts.map((post, i) => {
+  return measurable.map((post, i) => {
     const rate = rates[i] ?? 0;
     const z = zScore(rate, distribution);
     return {

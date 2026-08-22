@@ -28,12 +28,32 @@ interface Parsed {
   paragraphs: string[];
   /** First non-empty line — what shows above LinkedIn's "…see more". */
   hook: string;
+  /** Last couple of prose lines, with trailing hashtag/link lines skipped. */
+  closing: string;
   words: number;
   chars: number;
 }
 
+/**
+ * Typographic apostrophes and quotes, folded to ASCII before matching.
+ *
+ * LinkedIn's own composer, Word, Google Docs and most model output all emit
+ * U+2019 rather than U+0027. Without this fold, "Don't" and "Don’t" score
+ * differently, which means the historical corpus gets labelled according to
+ * where each post happened to be typed — and lift is then computed from
+ * features that are partly an artefact of the author's text editor.
+ */
+function foldPunctuation(text: string): string {
+  return text.replace(/[‘’ʼʹ′]/g, "'").replace(/[“”]/g, '"');
+}
+
+/** A line carrying no prose — only hashtags, a bare URL, or both. */
+function isTrailingChrome(line: string): boolean {
+  return /^(?:#[\p{L}\d_]+|https?:\/\/\S+|[|·—–-])+$/u.test(line.replace(/\s+/g, ""));
+}
+
 function parse(body: string): Parsed {
-  const normalised = body.replace(/\r\n/g, "\n");
+  const normalised = foldPunctuation(body.replace(/\r\n/g, "\n"));
   const contentLines = normalised
     .split("\n")
     .map((line) => line.trim())
@@ -43,11 +63,22 @@ function parse(body: string): Parsed {
     .map((para) => para.trim())
     .filter((para) => para.length > 0);
   const trimmed = normalised.trim();
+
+  // The closing window skips trailing hashtag and link lines. The house style
+  // tells the generator to put hashtags at the very end, so without this a
+  // post that ends "What do you think?\n\n#hiring\n#remote" would read as
+  // having no call to action at all.
+  const closing = [...contentLines];
+  while (closing.length > 0 && isTrailingChrome(closing[closing.length - 1]!)) {
+    closing.pop();
+  }
+
   return {
     body: normalised,
     contentLines,
     paragraphs,
     hook: contentLines[0] ?? "",
+    closing: closing.slice(-2).join(" "),
     words: trimmed === "" ? 0 : trimmed.split(/\s+/).length,
     chars: trimmed.length,
   };
@@ -146,9 +177,12 @@ export const FEATURES = [
   {
     key: "airy_formatting",
     label: "breaks into short paragraphs",
-    description: "Average paragraph length — shorter blocks score higher.",
+    description: "Whether the post is broken up, and how short the blocks are.",
     extract: (p) => {
-      if (p.paragraphs.length === 0) return 0;
+      // A post with a single block was not broken up at all, however short it
+      // is. Scoring it 1.0 would make this feature a near-duplicate of
+      // length_short, and correlated features double-count in predictIndex.
+      if (p.paragraphs.length < 2) return 0;
       const total = p.paragraphs.reduce((sum, para) => sum + para.length, 0);
       return 1 - ramp(total / p.paragraphs.length, 120, 400);
     },
@@ -157,7 +191,7 @@ export const FEATURES = [
     key: "call_to_action",
     label: "ends with a call to action",
     description: "The closing lines invite a reply, share or click.",
-    extract: (p) => (CTA.test(p.contentLines.slice(-2).join(" ")) ? 1 : 0),
+    extract: (p) => (CTA.test(p.closing) ? 1 : 0),
   },
   {
     key: "external_link",

@@ -39,11 +39,19 @@ export interface PlaybookEntry {
   withMean: number;
   /** Mean index of posts not using the feature. */
   withoutMean: number;
+  /**
+   * How far posts using this feature sat from the corpus mean, shrunk by
+   * `confidence`. Roughly half of `adjustedLift`, and the right quantity to
+   * add to a baseline — see `predictIndex`.
+   */
+  adjustedDeviation: number;
 }
 
 export interface Playbook {
   /** Every feature, sorted by absolute adjusted lift, strongest first. */
   entries: PlaybookEntry[];
+  /** Mean index across the whole corpus. 50 by construction, unless empty. */
+  overallMean: number;
   /** Number of measured posts the playbook was derived from. */
   sampleSize: number;
   /** ISO 8601. */
@@ -89,7 +97,11 @@ function effectiveSampleSize(withCount: number, withoutCount: number): number {
   return (withCount * withoutCount) / (withCount + withoutCount);
 }
 
-function entryFor(feature: (typeof FEATURES)[number], posts: readonly ScoredPost[]): PlaybookEntry {
+function entryFor(
+  feature: (typeof FEATURES)[number],
+  posts: readonly ScoredPost[],
+  overallMean: number,
+): PlaybookEntry {
   const withFeature: number[] = [];
   const withoutFeature: number[] = [];
 
@@ -116,17 +128,21 @@ function entryFor(feature: (typeof FEATURES)[number], posts: readonly ScoredPost
     withoutCount: withoutFeature.length,
     withMean,
     withoutMean,
+    adjustedDeviation: comparable ? (withMean - overallMean) * confidence : 0,
   };
 }
 
 /** Recompute the playbook from every measured post. Cheap; just re-run it. */
 export function buildPlaybook(posts: readonly ScoredPost[], now: Date = new Date()): Playbook {
-  const entries = FEATURES.map((feature) => entryFor(feature, posts)).sort(
+  const overallMean = posts.length === 0 ? 50 : mean(posts.map((post) => post.index));
+
+  const entries = FEATURES.map((feature) => entryFor(feature, posts, overallMean)).sort(
     (a, b) => Math.abs(b.adjustedLift) - Math.abs(a.adjustedLift),
   );
 
   return {
     entries,
+    overallMean,
     sampleSize: posts.length,
     generatedAt: now.toISOString(),
     provisional: posts.length < MIN_CONFIDENT_SAMPLE,
@@ -207,14 +223,43 @@ export function renderPlaybook(playbook: Playbook, options: GuidanceOptions = {}
 
 /**
  * Predict how a draft will do, using only the playbook — no model call. This
- * is the cheap sanity check that runs as you type; the model-based score is
+ * is the cheap sanity check that runs as you type; the model-based critique is
  * the expensive second opinion.
+ *
+ * Two things make this harder than adding lifts up.
+ *
+ * **Lift is the wrong quantity to add.** A lift is a with-minus-without
+ * difference, so it spans both sides of the corpus mean and is about twice the
+ * distance from the mean to the "with" group. Adding lifts to a baseline
+ * double-counts every feature. `adjustedDeviation` — how far the "with" group
+ * sat from the corpus mean — is the quantity that composes.
+ *
+ * **The features are not independent.** Real posts that open with a question
+ * also tend to be short, airy and first-person, so a summed prediction stacks
+ * five correlated pieces of the same underlying signal and pins every decent
+ * draft to 100. Dividing by the square root of the number of contributing
+ * features is the standard damping for a sum of correlated terms: agreement
+ * still raises the prediction, but sub-linearly, so drafts stay rankable
+ * instead of all saturating at the ceiling.
+ *
+ * The result is a ranking signal, not a calibrated forecast. It is good for
+ * "is this draft better than that one"; it is not a promise about impressions.
  */
 export function predictIndex(features: FeatureVector, playbook: Playbook): number {
-  let prediction = 50;
-  for (const entry of playbook.entries) {
-    const value = features[entry.feature] ?? 0;
-    if (isPresent(value)) prediction += entry.adjustedLift;
-  }
-  return Math.round(Math.min(100, Math.max(0, prediction)));
+  const threshold = GUIDANCE_THRESHOLD;
+
+  const contributions = playbook.entries
+    // Only features the playbook has an actual opinion about. Without this,
+    // sub-threshold noise from all fifteen features is summed as if it meant
+    // something.
+    .filter((entry) => Math.abs(entry.adjustedLift) >= threshold)
+    .filter((entry) => isPresent(features[entry.feature] ?? 0))
+    .map((entry) => entry.adjustedDeviation);
+
+  if (contributions.length === 0) return Math.round(playbook.overallMean);
+
+  const total = contributions.reduce((sum, value) => sum + value, 0);
+  const damped = total / Math.sqrt(contributions.length);
+
+  return Math.round(Math.min(100, Math.max(0, playbook.overallMean + damped)));
 }
