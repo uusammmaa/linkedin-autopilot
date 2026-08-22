@@ -29,6 +29,13 @@ server          Express API, SQLite persistence, model calls, scheduler
 client          React + Vite frontend
 ```
 
+`@autopilot/core` is published as **TypeScript source, not compiled JavaScript** —
+its `main` points at `src/index.ts`. Both consumers transpile on the fly (`server`
+runs under `tsx`, `client` goes through Vite), so there is no build step to keep in
+sync and no stale `dist/` to debug. The tradeoff is that plain `node` cannot import
+it: anything consuming `@autopilot/core` has to go through a bundler or a TS-aware
+loader.
+
 ## Quickstart
 
 ```bash
@@ -43,7 +50,6 @@ npm run dev               # API on :8787, UI on :5173
 npm test          # unit tests (vitest)
 npm run typecheck # tsc across all workspaces
 npm run lint      # eslint
-npm run test:e2e  # playwright end-to-end
 ```
 
 ## Licence
