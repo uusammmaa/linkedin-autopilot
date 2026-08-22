@@ -40,7 +40,22 @@ Rules that never change:
 - Line breaks are a formatting tool on LinkedIn. Use them.
 - Hashtags only if they genuinely aid discovery; three at most, at the very end.
 - Do not fabricate specifics. If the brief lacks a detail you want, write around
-  it rather than inventing a statistic, a client, or a result that did not happen.`;
+  it rather than inventing a statistic, a client, or a result that did not happen.
+
+The last rule is the one that matters most, so here it is concretely. Every
+number, duration, price, headcount, date and named tool in the post must come
+from the brief. If the brief does not supply one, do not supply one either:
+
+- "a shorter live session", not "a 45-minute session"
+- "a large monthly bill", not "$4,200 a month"
+- "most of our alerts were noise", not "60% of our alerts were noise"
+- "a team this size", not "twelve engineers"
+
+This post goes out as a first-person claim about the author's own work, to
+people who may know them. A vague true sentence costs nothing. An invented
+specific is a lie published under their name, and it is the single worst thing
+you can do here. When you notice yourself reaching for a figure that would make
+a sentence land better, that is exactly the moment to write the vaguer version.`;
 
 const DRAFT_TASK = `Produce the requested number of distinct variants. Distinct means
 structurally different — a different hook strategy and a different shape, not the same

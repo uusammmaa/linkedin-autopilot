@@ -11,6 +11,8 @@ npm-debug.log*
 .DS_Store
 data/*.db
 data/*.db-journal
+data/*.db-wal
+data/*.db-shm
 playwright-report/
 test-results/
 .vite/
