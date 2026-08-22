@@ -36,7 +36,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     // ":memory:" is a sqlite keyword, not a path — resolving it would break it.
     databasePath: databasePath === ":memory:" ? databasePath : resolve(REPO_ROOT, databasePath),
     // See scripts/model-eval.ts for why this is the default.
-    model: env.AUTOPILOT_MODEL ?? "claude-sonnet-5",
+    model: env.AUTOPILOT_MODEL ?? "claude-haiku-4-5",
     apiKey: env.ANTHROPIC_API_KEY?.trim() || undefined,
     schedulerIntervalMs: int(env.SCHEDULER_INTERVAL_MS, 30_000),
   };

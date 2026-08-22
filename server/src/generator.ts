@@ -12,6 +12,7 @@ import {
   buildDraftPrompt,
   CritiqueSchema,
   DraftResponseSchema,
+  type AssembledPrompt,
   type Brief,
   type Critique,
   type DraftResponse,
@@ -26,6 +27,29 @@ import {
 export interface Generator {
   draft(brief: Brief, playbook: Playbook): Promise<DraftResponse>;
   critique(body: string, playbook: Playbook): Promise<Critique>;
+}
+
+/**
+ * Two system blocks with a cache breakpoint on each, rather than one block
+ * covering the whole turn.
+ *
+ * Caching is a prefix match, so where the breakpoint sits decides what
+ * survives a change. With a single block the entry ends *after* the playbook,
+ * which means every recorded metric invalidates the house style too — and
+ * drafting and critique never share an entry despite the house style being
+ * byte-identical between them. Splitting them lets the frozen half stay cached
+ * across both operations and across every metric you record.
+ *
+ * The minimum cacheable prefix is model-dependent (512 tokens on Opus 5, 1024
+ * on Sonnet 5, 4096 on Haiku 4.5). Below it the marker is simply ignored — no
+ * error, no charge, just no cache entry — so this is safe to send always, and
+ * on the default model it does nothing at all. See the README.
+ */
+export function buildSystemBlocks(prompt: AssembledPrompt) {
+  return [
+    { type: "text" as const, text: prompt.stable, cache_control: { type: "ephemeral" as const } },
+    { type: "text" as const, text: prompt.volatile, cache_control: { type: "ephemeral" as const } },
+  ];
 }
 
 /** Raised when the model is unreachable or returns something unusable. */
@@ -45,21 +69,29 @@ export interface ClaudeGeneratorOptions {
   model: string;
   /** Injectable for tests. Defaults to a real client. */
   client?: Anthropic;
+  /**
+   * Called with the token usage of every request. The model evaluation uses
+   * it to price each candidate, and it is the hook to build a running spend
+   * readout on if that is ever wanted.
+   */
+  onUsage?: (usage: Anthropic.Messages.Usage) => void;
 }
 
 export class ClaudeGenerator implements Generator {
   private readonly client: Anthropic;
   private readonly model: string;
+  private readonly onUsage: ((usage: Anthropic.Messages.Usage) => void) | undefined;
 
   constructor(options: ClaudeGeneratorOptions) {
     this.client = options.client ?? new Anthropic({ apiKey: options.apiKey });
     this.model = options.model;
+    this.onUsage = options.onUsage;
   }
 
   async draft(brief: Brief, playbook: Playbook): Promise<DraftResponse> {
-    const { system, user } = buildDraftPrompt(brief, playbook);
+    const prompt = buildDraftPrompt(brief, playbook);
 
-    const response = await this.call(system, user, DraftResponseSchema, 8000);
+    const response = await this.call(prompt, DraftResponseSchema, 8000);
     if (response.variants.length === 0) {
       throw new GeneratorError("The model returned no variants.");
     }
@@ -67,8 +99,7 @@ export class ClaudeGenerator implements Generator {
   }
 
   async critique(body: string, playbook: Playbook): Promise<Critique> {
-    const { system, user } = buildCritiquePrompt(body, playbook);
-    const critique = await this.call(system, user, CritiqueSchema, 2000);
+    const critique = await this.call(buildCritiquePrompt(body, playbook), CritiqueSchema, 2000);
 
     // The model is asked for a 0-100 index but is not constrained to one, and
     // a score outside the scale would quietly corrupt every comparison the UI
@@ -80,8 +111,7 @@ export class ClaudeGenerator implements Generator {
   }
 
   private async call<S extends z.ZodType>(
-    system: string,
-    user: string,
+    prompt: AssembledPrompt,
     schema: S,
     maxTokens: number,
   ): Promise<z.infer<S>> {
@@ -89,12 +119,12 @@ export class ClaudeGenerator implements Generator {
       const response = await this.client.messages.parse({
         model: this.model,
         max_tokens: maxTokens,
-        // The system turn is stable across requests by construction; caching
-        // it is most of the cost saving on a busy drafting session.
-        system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
-        messages: [{ role: "user", content: user }],
+        system: buildSystemBlocks(prompt),
+        messages: [{ role: "user", content: prompt.user }],
         output_config: { format: zodOutputFormat(schema) },
       });
+
+      this.onUsage?.(response.usage);
 
       if (response.parsed_output === null || response.parsed_output === undefined) {
         throw new GeneratorError("The model's reply did not match the expected shape.");

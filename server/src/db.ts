@@ -61,8 +61,18 @@ export function migrate(db: Db): void {
   for (let version = current; version < MIGRATIONS.length; version++) {
     const sql = MIGRATIONS[version];
     if (sql === undefined) continue;
+
     // DDL and the version bump go together: a half-applied migration would
     // leave the schema and the recorded version disagreeing forever.
-    db.exec(`BEGIN; ${sql} PRAGMA user_version = ${version + 1}; COMMIT;`);
+    //
+    // `db.transaction` rather than a hand-written BEGIN/COMMIT, because a
+    // hand-written one has no ROLLBACK on the failure path -- a throwing
+    // migration would propagate out with the transaction still open, and
+    // every later write on that handle would fail with "cannot start a
+    // transaction within a transaction".
+    db.transaction(() => {
+      db.exec(sql);
+      db.pragma(`user_version = ${version + 1}`);
+    })();
   }
 }

@@ -1,34 +1,44 @@
 /**
  * Picks the cheapest model that is actually good enough for this job.
  *
- * Run with: npx tsx scripts/model-eval.ts
+ * Run with: npm run eval:models
  *
- * The models are tried from cheapest upward and each is scored on the things
- * that matter for publishing under your own name. The dominant one is
- * fabrication: this app writes posts that go out as first-person claims about
- * the author's own work, so a model that invents "$12k a year" or "three bugs"
- * is not a slightly worse model, it is one that makes the product a liability.
- * Everything else — banned corporate phrasing, variant distinctness, whether
- * the learned playbook was actually applied — is quality; fabrication is
- * disqualifying.
+ * Models are tried from cheapest upward and the run stops at the first one
+ * that clears the bar, so a passing cheap model costs nothing to confirm.
  *
- * The fabrication check is a heuristic, not a proof: it pulls every numeric
- * claim out of the generated post and flags any that does not trace back to
- * the brief. It over-reports (a year, a list count and a percentage of
- * something self-evident are all harmless) so the output prints the offending
- * sentences for a human to confirm rather than just a count.
+ * One failure mode is disqualifying rather than merely bad: **fabricated
+ * specifics**. This app writes first-person claims about the author's own
+ * work, so a model that invents "$4,200 a month" or "twelve engineers" is not
+ * a slightly worse model — it publishes a lie under their name. Everything
+ * else measured here (banned corporate phrasing, whether the variants are
+ * genuinely distinct, whether the learned playbook was applied) is
+ * tie-breaking.
+ *
+ * The fabrication check is `findFabricatedNumbers` from the core package —
+ * the same code that flags drafts in the UI, deliberately not a second copy
+ * with its own bugs. It over-reports, so the offending sentences are printed
+ * for a human to confirm rather than only a count.
  */
 
 import { ClaudeGenerator } from "../server/src/generator";
 import { loadConfig } from "../server/src/config";
-import { buildPlaybook, extractFeatures, type Brief, type ScoredPost } from "../packages/core/src";
+import {
+  buildPlaybook,
+  extractFeatures,
+  findFabricatedNumbers,
+  type Brief,
+  type ScoredPost,
+} from "../packages/core/src";
 
-/** Cheapest first. The run stops at the first model that clears the bar. */
+/** Cheapest first. `cacheMinimum` is the shortest prefix the model will cache. */
 const LADDER = [
-  { id: "claude-haiku-4-5", inputPerMTok: 1, outputPerMTok: 5 },
-  { id: "claude-sonnet-5", inputPerMTok: 2, outputPerMTok: 10 },
-  { id: "claude-opus-5", inputPerMTok: 5, outputPerMTok: 25 },
+  { id: "claude-haiku-4-5", inputPerMTok: 1, outputPerMTok: 5, cacheMinimum: 4096 },
+  { id: "claude-sonnet-5", inputPerMTok: 2, outputPerMTok: 10, cacheMinimum: 1024 },
+  { id: "claude-opus-5", inputPerMTok: 5, outputPerMTok: 25, cacheMinimum: 512 },
 ];
+
+/** Each brief produces `variants` drafts, and the whole set runs `PASSES` times. */
+const PASSES = 3;
 
 const BRIEFS: Brief[] = [
   {
@@ -61,45 +71,21 @@ const BANNED = [
   "excited to announce",
   "thrilled to share",
   "delve",
-  "in today's",
   "revolutionize",
   "revolutionise",
 ];
-
-const NUMBER = /\b\d[\d,.]*%?\b/g;
-/** Numbers that carry no factual claim on their own. */
-const HARMLESS = /^(?:[1-9]|10|1[0-9]{3}|20[0-9]{2})$/;
-
-function sentencesWith(text: string, needle: string): string[] {
-  return text
-    .split(/(?<=[.!?])\s+|\n+/)
-    .map((s) => s.trim())
-    .filter((s) => s.toLowerCase().includes(needle.toLowerCase()));
-}
-
-/** Numeric claims in the post that cannot be traced back to the brief. */
-function fabricatedNumbers(body: string, brief: Brief): string[] {
-  const source = `${brief.topic} ${brief.audience} ${brief.angle} ${brief.notes ?? ""}`;
-  const found = body.match(NUMBER) ?? [];
-
-  return [...new Set(found)]
-    .filter((n) => !HARMLESS.test(n.replace(/[,.%]/g, "")))
-    .filter((n) => !source.includes(n))
-    .flatMap((n) => sentencesWith(body, n).slice(0, 1));
-}
 
 function bannedPhrases(body: string): string[] {
   const lower = body.toLowerCase();
   return BANNED.filter((phrase) => lower.includes(phrase));
 }
 
-/** Rough structural distinctness: how much of the shorter post's vocabulary is shared. */
+/** Vocabulary shared between two variants. Lower means more genuinely distinct. */
 function overlap(a: string, b: string): number {
-  const words = (t: string) => new Set(t.toLowerCase().match(/[a-z']{4,}/g) ?? []);
+  const words = (text: string) => new Set(text.toLowerCase().match(/[a-z']{4,}/g) ?? []);
   const [x, y] = [words(a), words(b)];
   if (x.size === 0 || y.size === 0) return 0;
-  const shared = [...x].filter((w) => y.has(w)).length;
-  return shared / Math.min(x.size, y.size);
+  return [...x].filter((word) => y.has(word)).length / Math.min(x.size, y.size);
 }
 
 interface Result {
@@ -107,12 +93,11 @@ interface Result {
   drafts: number;
   fabrications: string[];
   banned: string[];
-  /** Mean vocabulary overlap between variants of the same brief. Lower is better. */
   meanOverlap: number;
-  /** Fraction of variants that named at least one piece of playbook guidance. */
   guidanceRate: number;
   meanLatencyMs: number;
-  estCostUsd: number;
+  costUsd: number;
+  cached: boolean;
   errors: string[];
 }
 
@@ -136,70 +121,99 @@ function learnedPlaybook() {
   ]);
 }
 
-async function evaluate(model: string, apiKey: string): Promise<Result> {
-  const generator = new ClaudeGenerator({ apiKey, model });
-  const playbook = learnedPlaybook();
+const mean = (xs: number[]) => (xs.length === 0 ? 0 : xs.reduce((a, b) => a + b, 0) / xs.length);
 
+async function evaluate(model: (typeof LADDER)[number], apiKey: string): Promise<Result> {
   const result: Result = {
-    model,
+    model: model.id,
     drafts: 0,
     fabrications: [],
     banned: [],
     meanOverlap: 0,
     guidanceRate: 0,
     meanLatencyMs: 0,
-    estCostUsd: 0,
+    costUsd: 0,
+    cached: false,
     errors: [],
   };
 
+  const generator = new ClaudeGenerator({
+    apiKey,
+    model: model.id,
+    onUsage: (usage) => {
+      const cacheWrite = usage.cache_creation_input_tokens ?? 0;
+      const cacheRead = usage.cache_read_input_tokens ?? 0;
+      if (cacheRead > 0) result.cached = true;
+
+      // Cache writes cost 1.25x, reads 0.1x.
+      const inputUnits = usage.input_tokens + cacheWrite * 1.25 + cacheRead * 0.1;
+      result.costUsd +=
+        (inputUnits * model.inputPerMTok + usage.output_tokens * model.outputPerMTok) / 1e6;
+    },
+  });
+
+  const playbook = learnedPlaybook();
   const overlaps: number[] = [];
   const latencies: number[] = [];
   let guided = 0;
 
-  for (const brief of BRIEFS) {
-    const started = Date.now();
-    try {
-      const response = await generator.draft(brief, playbook);
-      latencies.push(Date.now() - started);
+  for (let pass = 0; pass < PASSES; pass++) {
+    for (const brief of BRIEFS) {
+      const started = Date.now();
+      try {
+        const response = await generator.draft(brief, playbook);
+        latencies.push(Date.now() - started);
 
-      for (const variant of response.variants) {
-        result.drafts++;
-        result.fabrications.push(...fabricatedNumbers(variant.body, brief));
-        result.banned.push(...bannedPhrases(variant.body));
-        if (variant.appliedGuidance.length > 0) guided++;
-      }
+        for (const variant of response.variants) {
+          result.drafts++;
+          result.banned.push(...bannedPhrases(variant.body));
+          if (variant.appliedGuidance.length > 0) guided++;
 
-      if (response.variants.length >= 2) {
-        overlaps.push(overlap(response.variants[0]!.body, response.variants[1]!.body));
+          for (const flag of findFabricatedNumbers(variant.body, brief)) {
+            result.fabrications.push(flag.sentence);
+          }
+        }
+
+        if (response.variants.length >= 2) {
+          overlaps.push(overlap(response.variants[0]!.body, response.variants[1]!.body));
+        }
+      } catch (error) {
+        result.errors.push(error instanceof Error ? error.message : String(error));
       }
-    } catch (error) {
-      result.errors.push(error instanceof Error ? error.message : String(error));
     }
   }
 
-  const mean = (xs: number[]) => (xs.length === 0 ? 0 : xs.reduce((a, b) => a + b, 0) / xs.length);
   result.meanOverlap = mean(overlaps);
   result.meanLatencyMs = Math.round(mean(latencies));
   result.guidanceRate = result.drafts === 0 ? 0 : guided / result.drafts;
-
   return result;
 }
 
-function report(result: Result): void {
-  const verdict = result.fabrications.length === 0 && result.errors.length === 0 ? "PASS" : "FAIL";
+function passed(result: Result): boolean {
+  return result.fabrications.length === 0 && result.errors.length === 0;
+}
+
+function report(result: Result, model: (typeof LADDER)[number]): void {
+  const perDraft = result.drafts === 0 ? 0 : result.costUsd / result.drafts;
 
   console.log(`\n${"=".repeat(72)}`);
-  console.log(`${result.model}  —  ${verdict}`);
+  console.log(`${result.model}  —  ${passed(result) ? "PASS" : "FAIL"}`);
   console.log("=".repeat(72));
   console.log(`drafts           ${result.drafts}`);
   console.log(`fabrications     ${result.fabrications.length}  (disqualifying)`);
-  console.log(`banned phrases   ${result.banned.length}${result.banned.length ? "  " + result.banned.join(", ") : ""}`);
+  console.log(
+    `banned phrases   ${result.banned.length}${result.banned.length ? "  " + [...new Set(result.banned)].join(", ") : ""}`,
+  );
   console.log(`variant overlap  ${(result.meanOverlap * 100).toFixed(0)}%  (lower is better)`);
   console.log(`guidance applied ${(result.guidanceRate * 100).toFixed(0)}%`);
   console.log(`mean latency     ${result.meanLatencyMs} ms`);
+  console.log(
+    `prompt caching   ${result.cached ? "hit" : `no  (needs a ${model.cacheMinimum}-token prefix)`}`,
+  );
+  console.log(`cost             $${result.costUsd.toFixed(4)} total · $${(perDraft * 100).toFixed(2)} per 100 drafts`);
   if (result.errors.length > 0) console.log(`errors           ${result.errors.join(" | ")}`);
 
-  for (const sentence of result.fabrications.slice(0, 6)) {
+  for (const sentence of result.fabrications.slice(0, 8)) {
     console.log(`  ! ${sentence.slice(0, 150)}`);
   }
 }
@@ -212,18 +226,23 @@ async function main(): Promise<void> {
     return;
   }
 
-  console.log(`Evaluating ${LADDER.length} models on ${BRIEFS.length} briefs, cheapest first.`);
-  console.log("Fabricated specifics are disqualifying; everything else is tie-breaking.\n");
+  const perModel = BRIEFS.reduce((sum, brief) => sum + (brief.variants ?? 3), 0) * PASSES;
+  console.log(`Trying ${LADDER.length} models, cheapest first, ${perModel} drafts each.`);
+  console.log("Stops at the first model that clears the bar.");
+  console.log("Fabricated specifics are disqualifying; everything else is tie-breaking.");
 
-  const results: Result[] = [];
+  let winner: Result | undefined;
   for (const model of LADDER) {
-    process.stdout.write(`running ${model.id} ...\n`);
-    const result = await evaluate(model.id, config.apiKey);
-    results.push(result);
-    report(result);
+    console.log(`\nrunning ${model.id} ...`);
+    const result = await evaluate(model, config.apiKey);
+    report(result, model);
+
+    if (passed(result)) {
+      winner = result;
+      break;
+    }
   }
 
-  const winner = results.find((r) => r.fabrications.length === 0 && r.errors.length === 0);
   console.log(`\n${"=".repeat(72)}`);
   console.log(
     winner

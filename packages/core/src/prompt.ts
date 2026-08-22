@@ -20,8 +20,26 @@ import type { Brief } from "./types";
 import { renderPlaybook, type Playbook } from "./playbook";
 
 export interface AssembledPrompt {
+  /**
+   * The frozen half of the system turn: house style, identical on every
+   * request and identical between drafting and critique. This is the segment
+   * worth a cache breakpoint, and keeping it byte-stable is the whole reason
+   * the playbook is appended after it rather than woven through it.
+   */
+  stable: string;
+  /**
+   * Task instructions and the measured playbook. Changes whenever a metric is
+   * recorded, so it must sit after the breakpoint — caching is a prefix match,
+   * and one changed byte here would otherwise invalidate the house style too.
+   */
+  volatile: string;
+  /** Both halves joined. What the model actually sees, and what tests assert on. */
   system: string;
   user: string;
+}
+
+function assemble(stable: string, volatile: string, user: string): AssembledPrompt {
+  return { stable, volatile, system: [stable, volatile].join("\n\n"), user };
 }
 
 /**
@@ -55,7 +73,17 @@ This post goes out as a first-person claim about the author's own work, to
 people who may know them. A vague true sentence costs nothing. An invented
 specific is a lie published under their name, and it is the single worst thing
 you can do here. When you notice yourself reaching for a figure that would make
-a sentence land better, that is exactly the moment to write the vaguer version.`;
+a sentence land better, that is exactly the moment to write the vaguer version.
+
+The rule covers what you propose, not only what you report. "Try a 30-minute
+pairing session" invents a duration exactly as much as "we ran a 30-minute
+pairing session" does — a reader takes both as the author's considered
+practice. Recommend the shape of the thing, never its dimensions.
+
+Before you return, re-read each variant and find every digit in it. For each
+one, point to the words in the brief it came from. If you cannot, rewrite that
+sentence without the number. Do not substitute a placeholder or a hedge like
+"roughly" — remove the quantity and let the sentence be about the thing itself.`;
 
 const DRAFT_TASK = `Produce the requested number of distinct variants. Distinct means
 structurally different — a different hook strategy and a different shape, not the same
@@ -78,10 +106,11 @@ function section(heading: string, body: string): string {
 }
 
 /**
- * Appends the measured playbook, if there is one. Split out because both the
- * draft and critique prompts need the same block in the same position.
+ * Task instructions followed by the measured playbook, if there is one. Split
+ * out because drafting and critique need the same block in the same position.
  */
-function withPlaybook(base: string, playbook: Playbook): string {
+function volatileSegment(task: string, playbook: Playbook): string {
+  const base = section("## Task", task);
   const rendered = renderPlaybook(playbook);
   if (rendered === "") return base;
   return `${base}\n\n${section("## What has actually worked for this author", rendered)}`;
@@ -90,8 +119,6 @@ function withPlaybook(base: string, playbook: Playbook): string {
 /** The prompt that generates drafts from a brief. */
 export function buildDraftPrompt(brief: Brief, playbook: Playbook): AssembledPrompt {
   const variants = brief.variants ?? 3;
-
-  const system = withPlaybook(`${HOUSE_STYLE}\n\n${section("## Task", DRAFT_TASK)}`, playbook);
 
   const parts = [
     section("Topic:", brief.topic),
@@ -103,11 +130,14 @@ export function buildDraftPrompt(brief: Brief, playbook: Playbook): AssembledPro
   }
   parts.push(`Write ${variants} variant${variants === 1 ? "" : "s"}.`);
 
-  return { system, user: parts.join("\n\n") };
+  return assemble(HOUSE_STYLE, volatileSegment(DRAFT_TASK, playbook), parts.join("\n\n"));
 }
 
 /** The prompt that critiques a draft before it goes out. */
 export function buildCritiquePrompt(body: string, playbook: Playbook): AssembledPrompt {
-  const system = withPlaybook(`${HOUSE_STYLE}\n\n${section("## Task", CRITIQUE_TASK)}`, playbook);
-  return { system, user: section("Draft to assess:", `\n${body}`) };
+  return assemble(
+    HOUSE_STYLE,
+    volatileSegment(CRITIQUE_TASK, playbook),
+    section("Draft to assess:", `\n${body}`),
+  );
 }

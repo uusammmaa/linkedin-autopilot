@@ -82,6 +82,12 @@ export class PostRepository {
     return rows.map(toPost);
   }
 
+  /** Row count, without materialising the table. */
+  count(): number {
+    const row = this.db.prepare("SELECT count(*) AS n FROM posts").get() as { n: number };
+    return row.n;
+  }
+
   get(id: string): Post | null {
     const row = this.db.prepare("SELECT * FROM posts WHERE id = ?").get(id) as Row | undefined;
     return row ? toPost(row) : null;

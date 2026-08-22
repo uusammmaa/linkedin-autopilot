@@ -298,3 +298,110 @@ describe("unknown routes", () => {
     expect(response.body).toEqual({ error: "not found" });
   });
 });
+
+describe("regressions", () => {
+  it("never answers a foreign origin with a header that would admit it", async () => {
+    // The API is unauthenticated and runs on localhost. With `*`, any page the
+    // author happened to be visiting could read, edit and delete their posts.
+    //
+    // The header is always the *configured* origin, never the requester's —
+    // that is what makes it safe. A browser on evil.example compares the two,
+    // sees a mismatch, and refuses to hand over the response.
+    const response = await request(app)
+      .get("/api/health")
+      .set("Origin", "https://evil.example")
+      .expect(200);
+
+    const allowed = response.headers["access-control-allow-origin"];
+    expect(allowed).not.toBe("*");
+    expect(allowed).not.toBe("https://evil.example");
+  });
+
+  it("allows the configured client origin", async () => {
+    const configured = createApp({
+      repository,
+      generator,
+      corsOrigin: "http://localhost:5173",
+      now: () => clock,
+    });
+
+    const response = await request(configured)
+      .get("/api/health")
+      .set("Origin", "http://localhost:5173")
+      .expect(200);
+
+    expect(response.headers["access-control-allow-origin"]).toBe("http://localhost:5173");
+  });
+
+  it("refuses to set a lifecycle status through PATCH", async () => {
+    // Setting `published` here skipped the publish route entirely, leaving the
+    // post with no publishedAt. It then accepted metrics (the status check
+    // passed) but was filtered out of `measured()` for having no timestamp —
+    // so the numbers were stored and silently never learned from.
+    const created = await request(app).post("/api/posts").send({ body: "Draft." }).expect(201);
+    const id = created.body.post.id as string;
+
+    await request(app).patch(`/api/posts/${id}`).send({ status: "published" }).expect(400);
+    await request(app).patch(`/api/posts/${id}`).send({ status: "scheduled" }).expect(400);
+
+    // The states with no side effects still work.
+    await request(app).patch(`/api/posts/${id}`).send({ status: "archived" }).expect(200);
+    await request(app).patch(`/api/posts/${id}`).send({ status: "draft" }).expect(200);
+  });
+
+  it("keeps every published post inside the learning corpus", async () => {
+    // The invariant the finding above threatened: anything that reports as
+    // published and has metrics must show up in the playbook's sample.
+    await publishWithMetrics("Why did it break?", { impressions: 1000, reactions: 200 });
+
+    const posts = await request(app).get("/api/posts?status=published").expect(200);
+    const playbook = await request(app).get("/api/playbook").expect(200);
+
+    expect(posts.body.posts).toHaveLength(1);
+    expect(playbook.body.playbook.sampleSize).toBe(1);
+  });
+
+  it("reports malformed JSON as 400, not 500", async () => {
+    const response = await request(app)
+      .post("/api/posts")
+      .set("Content-Type", "application/json")
+      .send("{ not json")
+      .expect(400);
+
+    expect(response.body.error).toBeTruthy();
+  });
+
+  it("flags numbers in a draft that the brief never supplied", async () => {
+    // The deterministic backstop to the prompt rule. The cheapest model still
+    // invents a figure in roughly one draft in twenty-four, and that draft
+    // would otherwise go out as a first-person claim.
+    generator = new FakeGenerator(["We now do 90 minutes together, live."]);
+    app = createApp({ repository, generator, now: () => clock });
+
+    const response = await request(app)
+      .post("/api/drafts")
+      .send({ topic: "hiring", audience: "managers", angle: "no take-homes", variants: 1 })
+      .expect(200);
+
+    expect(response.body.variants[0].fabricationFlags).toHaveLength(1);
+    expect(response.body.variants[0].fabricationFlags[0].value).toBe("90");
+  });
+
+  it("does not flag a draft whose numbers all came from the brief", async () => {
+    generator = new FakeGenerator(["Three things changed. It took 30 minutes."]);
+    app = createApp({ repository, generator, now: () => clock });
+
+    const response = await request(app)
+      .post("/api/drafts")
+      .send({
+        topic: "hiring",
+        audience: "managers",
+        angle: "no take-homes",
+        notes: "the replacement session is 30 minutes",
+        variants: 1,
+      })
+      .expect(200);
+
+    expect(response.body.variants[0].fabricationFlags).toEqual([]);
+  });
+});

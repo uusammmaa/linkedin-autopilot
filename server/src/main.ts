@@ -20,7 +20,11 @@ const scheduler = new Scheduler({
 });
 scheduler.start();
 
-const server = createApp({ repository, generator }).listen(config.port, () => {
+const server = createApp({
+  repository,
+  generator,
+  corsOrigin: config.corsOrigin,
+}).listen(config.port, () => {
   console.log(`autopilot api listening on http://localhost:${config.port}`);
   console.log(`database ${config.databasePath}`);
   if (hasApiKey(config)) {

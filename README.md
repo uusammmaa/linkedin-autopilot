@@ -72,40 +72,78 @@ and stamps the time, which drains the queue on schedule and makes the post
 eligible for metrics. The actual posting is a copy and a paste, and recording
 the numbers afterwards is manual. That is the honest boundary of the thing.
 
-## Choosing a model
+## Choosing a model, and what it costs
 
-The default is `claude-sonnet-5`, and it was chosen by measurement rather than
-by taste. Run the evaluation yourself:
+The default is `claude-haiku-4-5` — the cheapest current model. That was not
+the obvious answer, and it is not a guess:
 
 ```bash
-npx tsx scripts/model-eval.ts
+npm run eval:models
 ```
 
-It drafts against three briefs on each model from cheapest upward and scores
-the results. One failure mode is disqualifying rather than merely bad:
-**fabricated specifics**. This app writes first-person claims about the
-author's own work, so a model that invents "$4,200 a month" or "twelve
-engineers" is not slightly worse — it publishes a lie under your name.
+The script drafts 18 posts on each model from cheapest upward and stops at the
+first that clears the bar. One failure mode is disqualifying rather than merely
+bad: **fabricated specifics**. This app writes first-person claims about your
+own work, so a model that invents "$4,200 a month" or "twelve engineers" is not
+slightly worse — it publishes a lie under your name.
 
-Measured over 18 drafts per model:
+On the first pass every model was priced out of the running or failing:
 
-| Model | $/MTok in-out | Fabrications | Mean latency |
-| --- | --- | --- | --- |
-| `claude-haiku-4-5` | 1 / 5 | **3 of 18** | 6.4 s |
-| `claude-sonnet-5` | 2 / 10 | **0 of 18** | 20 s |
-| `claude-opus-5` | 5 / 25 | 0 of 18 | 16 s |
+| Model | Fabrications (6 drafts) |
+| --- | --- |
+| `claude-haiku-4-5` | **6 of 6** |
+| `claude-sonnet-5` | 1 of 6 |
+| `claude-opus-5` | 0 of 6 |
 
-Haiku is cheapest and three times faster, and it is the wrong choice: it kept
-inventing durations and figures the brief never supplied. Opus is also clean
-but costs 2.5x sonnet with no measured advantage on this task. Sonnet is the
-cheapest model that clears the bar, so that is the default.
+The tempting move is to buy a bigger model. Instead the house-style rule was
+rewritten twice, each time naming the failure more concretely:
 
-Worth noting what actually fixed this. On the first pass haiku fabricated in
-**every one of six** drafts and sonnet in one. Rather than reaching straight
-for a bigger model, the house-style rule was rewritten to name the failure
-concretely — "a shorter live session", not "a 45-minute session" — and that one
-change took haiku from 6 to 1 and sonnet to 0. Most of the gap between models
-here was a prompt problem wearing a model problem's clothes.
+1. Give examples of the substitution wanted — *"a shorter live session", not "a 45-minute session"*. Haiku went 6 → 1.
+2. Close the loophole the residual failures all used. Every remaining slip was an invented duration inside a **suggestion** ("try a 30-minute pairing session"), which the model treated as exempt from a rule about reporting. Saying so explicitly, plus a final "find every digit and point to where it came from" pass, took haiku to **0 of 18**.
+
+**The entire gap between the cheapest and most expensive model here was a
+prompt problem wearing a model problem's clothes.** Final measurement:
+
+| Model | $/MTok in-out | Fabrications | Latency | Cost / 100 drafts |
+| --- | --- | --- | --- | --- |
+| `claude-haiku-4-5` | 1 / 5 | **0 of 18** | 7.3 s | **$0.18** |
+| `claude-sonnet-5` | 2 / 10 | 0 of 18 | 20 s | $1.26 |
+| `claude-opus-5` | 5 / 25 | 0 of 18 | 16 s | $2.77 |
+
+Haiku is ~7x cheaper than sonnet per draft and roughly three times faster. All
+three pass, so the more expensive ones are there if you prefer their prose.
+
+### The guard behind the prompt
+
+A prompt is a probabilistic instrument, and across every run haiku still slipped
+about **once in forty drafts**. For a sentence that publishes under your name,
+that is not good enough to leave to instructions alone — so the last check is
+deterministic. `findFabricatedNumbers` pulls every figure out of a draft and
+flags any that cannot be traced back to your brief, and the API returns those
+flags alongside each variant.
+
+It deliberately over-reports: it cannot know whether "three things" is real, so
+it surfaces the sentence and lets you decide. Being asked to glance at a number
+is far cheaper than publishing a wrong one. The same function backs the
+evaluation script, so the thing measuring the models and the thing protecting
+you in the UI cannot drift apart.
+
+### Prompt caching
+
+The system turn is sent as two blocks with a cache breakpoint on each: the
+frozen house style first, then the task and the measured playbook. Caching is a
+prefix match, so this is what lets the house style survive as a cache entry
+every time you record a metric — and lets drafting and critique share one,
+since that half is byte-identical between them.
+
+The minimum cacheable prefix is model-dependent, and this is a real trap: it is
+**512 tokens on Opus 5, 1024 on Sonnet 5, but 4096 on Haiku 4.5**. Below the
+minimum the marker is silently ignored — no error, no charge, no cache entry.
+This app's system turn is around 1,200 tokens, so caching engages on sonnet and
+opus (confirmed: billed input drops from 1,534 tokens to 53) and does nothing at
+all on the default model. Haiku is still far cheaper without it, which is why it
+remains the default. `npm run eval:models` prints whether caching actually hit,
+rather than assuming it did.
 
 ## Development
 

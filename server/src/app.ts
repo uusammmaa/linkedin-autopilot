@@ -6,6 +6,7 @@ import {
   MetricsSchema,
   buildPlaybook,
   extractFeatures,
+  findFabricatedNumbers,
   predictIndex,
   scoreCorpus,
   type Playbook,
@@ -17,6 +18,13 @@ import { GeneratorError, type Generator } from "./generator";
 export interface AppDeps {
   repository: PostRepository;
   generator: Generator;
+  /**
+   * Origin the browser client is served from. Anything else is refused.
+   * This matters more than it looks: the API is unauthenticated and runs on
+   * localhost, so a permissive `Access-Control-Allow-Origin: *` would let any
+   * page the user happens to be visiting read, edit and delete their posts.
+   */
+  corsOrigin?: string;
   /** Injected so scheduling and publishing are testable without waiting. */
   now?: () => Date;
 }
@@ -38,10 +46,25 @@ const ScheduleSchema = z.object({
   scheduledFor: z.iso.datetime({ message: "scheduledFor must be an ISO 8601 timestamp" }),
 });
 
+/**
+ * PATCH may only move a post between the two states that carry no side
+ * effects. `published` and `scheduled` both have invariants attached -- a
+ * publish timestamp, a slot -- and setting them here would skip both.
+ *
+ * That failure was silent, which is what made it worth closing: a post
+ * PATCHed to `published` got no `published_at`, so it passed the status check
+ * on the metrics route and accepted real numbers, while `measured()` filtered
+ * it out for having no timestamp. The metrics were stored and never learned
+ * from, and nothing anywhere reported a problem.
+ */
+const EditableStatusSchema = z.enum(["draft", "archived"], {
+  message: "use /schedule or /publish to change a post's lifecycle state",
+});
+
 const UpdatePostSchema = z
   .object({
     body: z.string().min(1).optional(),
-    status: StatusSchema.optional(),
+    status: EditableStatusSchema.optional(),
   })
   .refine((value) => value.body !== undefined || value.status !== undefined, {
     message: "provide at least one of body or status",
@@ -99,11 +122,11 @@ export function createApp(deps: AppDeps): express.Express {
   const currentPlaybook = (): Playbook => buildPlaybook(scoreCorpus(repository.measured()), now());
 
   const app = express();
-  app.use(cors());
+  app.use(cors({ origin: deps.corsOrigin ?? "http://localhost:5173" }));
   app.use(express.json({ limit: "1mb" }));
 
   app.get("/api/health", (_req, res) => {
-    res.json({ status: "ok", posts: repository.list().length });
+    res.json({ status: "ok", posts: repository.count() });
   });
 
   // ---- Drafting and critique -------------------------------------------
@@ -118,11 +141,17 @@ export function createApp(deps: AppDeps): express.Express {
       // Each variant carries the local prediction alongside the model's text,
       // so the UI can show what the measured playbook expects before anyone
       // spends a second model call on a critique.
+      //
+      // It also carries any numeric claim that cannot be traced back to the
+      // brief. The prompt tells the model not to invent figures and mostly it
+      // obeys, but "mostly" is not good enough for a sentence that publishes
+      // under the author's name, so the last check is deterministic.
       res.json({
         variants: response.variants.map((variant) => ({
           ...variant,
           features: extractFeatures(variant.body),
           predictedIndex: predictIndex(extractFeatures(variant.body), playbook),
+          fabricationFlags: findFabricatedNumbers(variant.body, brief),
         })),
         playbook,
       });
@@ -293,6 +322,17 @@ export function createApp(deps: AppDeps): express.Express {
       res.status(error.status).json({ error: error.message });
       return;
     }
+    // express.json() throws errors that already carry a status and are safe
+    // to surface -- malformed JSON is 400, an oversized body is 413. Reporting
+    // those as 500 tells the caller the server broke when in fact they did.
+    const status = (error as { status?: unknown; expose?: unknown }).status;
+    if (typeof status === "number" && status >= 400 && status < 500) {
+      res.status(status).json({
+        error: error instanceof Error ? error.message : "bad request",
+      });
+      return;
+    }
+
     console.error("unhandled error", error);
     res.status(500).json({ error: "internal error" });
   });
