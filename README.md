@@ -11,6 +11,8 @@ the scoring model attributes performance to those features, and the resulting
 weights are folded into the next generation prompt. The prompt gets better
 because the numbers moved, not because the model was told to try harder.
 
+![The playbook view, showing measured lift against believed lift for each writing feature](docs/playbook.png)
+
 ## What's in the box
 
 | Piece | What it does |
@@ -41,8 +43,14 @@ loader.
 ```bash
 npm install
 cp .env.example .env      # add your ANTHROPIC_API_KEY
+npm run seed              # optional: a fake history so the playbook has something to show
 npm run dev               # API on :8787, UI on :5173
 ```
+
+`npm run seed` writes nine invented posts with invented numbers, so the
+learning loop is visible immediately instead of after a month of publishing. It
+refuses to run against a database that already has posts in it, so it cannot
+mix fake numbers into real ones.
 
 ## The API
 
@@ -156,6 +164,8 @@ red above the draft.
 
 **Queue** is the lifecycle: draft → queued → published, with a five-field form
 for pasting back what LinkedIn reported.
+
+![The compose view, with the empty state listing what the next draft will be written against](docs/compose.png)
 
 **Playbook** is the only screen that justifies the app existing, so it leads
 with evidence rather than a verdict. Each learned signal is drawn twice on one

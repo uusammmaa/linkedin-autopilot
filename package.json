@@ -23,7 +23,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "eval:models": "tsx scripts/model-eval.ts",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "seed": "tsx scripts/seed.ts"
   },
   "devDependencies": {
     "@eslint/js": "^9.17.0",
