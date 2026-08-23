@@ -145,13 +145,45 @@ all on the default model. Haiku is still far cheaper without it, which is why it
 remains the default. `npm run eval:models` prints whether caching actually hit,
 rather than assuming it did.
 
+## The interface
+
+Three views, and one idea holding them together.
+
+**Compose** takes a brief and returns variants, each carrying the score your
+own published posts predict for it — before you spend a second model call on a
+critique. Any figure the model produced that isn't in your brief is flagged in
+red above the draft.
+
+**Queue** is the lifecycle: draft → queued → published, with a five-field form
+for pasting back what LinkedIn reported.
+
+**Playbook** is the only screen that justifies the app existing, so it leads
+with evidence rather than a verdict. Each learned signal is drawn twice on one
+axis: a hollow outline for what the raw numbers said, and a solid bar inside it
+for the portion actually believed after shrinkage. **The gap between them is
+the doubt**, and it visibly closes as you publish more. A conventional bar
+chart would show "+40" and be confidently wrong about two posts' worth of
+evidence.
+
+The design leans on that: plotting-paper ground, Space Grotesk over IBM Plex
+Sans and Mono, and exactly two signal colours. It reads as a measuring
+instrument because that is what it is.
+
 ## Development
 
 ```bash
 npm test          # unit tests (vitest)
-npm run typecheck # tsc across all workspaces
+npm run test:e2e  # end-to-end (playwright)
+npm run typecheck # tsc across every workspace, plus scripts and e2e
 npm run lint      # eslint
 ```
+
+The end-to-end suite runs the production bundle against a real server, a real
+SQLite database and the real scheduler. Only the two model-backed routes are
+intercepted — they are the only ones that cost money and the only ones that are
+non-deterministic, and neither is what the tests are checking. It runs with **no
+API key on purpose**: the app has to stay usable without one, and a test asserts
+that drafting fails with a legible message rather than a 500.
 
 ## Licence
 

@@ -1,0 +1,49 @@
+import { defineConfig, devices } from "@playwright/test";
+
+/**
+ * End-to-end tests run against a real server and a real browser, but never
+ * against the real model: `/api/drafts` and `/api/critique` are intercepted
+ * per test. Those are the only two routes that cost money and the only two
+ * that are non-deterministic, and neither is what these tests are checking.
+ * Everything below them — SQLite, the scheduler, scoring, the playbook — is
+ * the genuine article.
+ */
+export default defineConfig({
+  testDir: "./e2e",
+  fullyParallel: false,
+  workers: 1,
+  forbidOnly: !!process.env.CI,
+  retries: process.env.CI ? 1 : 0,
+  reporter: process.env.CI ? "line" : "list",
+  use: {
+    baseURL: "http://localhost:4173",
+    trace: "on-first-retry",
+  },
+  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
+
+  webServer: [
+    {
+      // A throwaway database per run, and no API key: the app must be fully
+      // usable without one, and these tests prove it stays that way.
+      command: "npm run start --workspace server",
+      env: {
+        DATABASE_PATH: ":memory:",
+        ANTHROPIC_API_KEY: "",
+        PORT: "8788",
+        CORS_ORIGIN: "http://localhost:4173",
+        SCHEDULER_INTERVAL_MS: "1000",
+      },
+      url: "http://localhost:8788/api/health",
+      reuseExistingServer: false,
+      stdout: "ignore",
+    },
+    {
+      command: "npm run build --workspace client && npm run preview --workspace client",
+      env: { API_TARGET: "http://localhost:8788" },
+      url: "http://localhost:4173",
+      reuseExistingServer: false,
+      stdout: "ignore",
+      timeout: 120_000,
+    },
+  ],
+});

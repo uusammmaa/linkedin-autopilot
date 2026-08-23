@@ -1,0 +1,125 @@
+@import url("https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap");
+@import "tailwindcss";
+
+/*
+ * The product is a measuring instrument, not a growth dashboard: it keeps a
+ * ledger of what your posts actually did and is deliberately reluctant to
+ * believe thin evidence. The palette follows from that — plotting-paper
+ * ground, ink, and exactly two signal colours for "this worked" and "this
+ * didn't". Nothing here is brand colour for its own sake.
+ */
+@theme {
+  --color-paper: #e9edf1;
+  --color-card: #fbfcfd;
+  --color-ink: #14212c;
+  --color-muted: #5d6d7a;
+  --color-faint: #8b99a4;
+  --color-rule: #d0d8de;
+  --color-rule-strong: #b3bfc8;
+
+  /* Measured signal. Green up, plum down — plum rather than red because a
+     post that underperformed is information, not an error state. */
+  --color-up: #12715a;
+  --color-up-soft: #b9ddd0;
+  --color-down: #8b3a54;
+  --color-down-soft: #e3c3ce;
+
+  --color-accent: #23508f;
+  --color-accent-soft: #ccdaee;
+
+  --font-display: "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", monospace;
+}
+
+@layer base {
+  html {
+    /* The ground is plotting paper. Two grids, the finer one barely there,
+       so the page reads as something measurements get drawn on. */
+    background-color: var(--color-paper);
+    background-image:
+      linear-gradient(to right, rgb(20 33 44 / 0.05) 1px, transparent 1px),
+      linear-gradient(to bottom, rgb(20 33 44 / 0.05) 1px, transparent 1px),
+      linear-gradient(to right, rgb(20 33 44 / 0.025) 1px, transparent 1px),
+      linear-gradient(to bottom, rgb(20 33 44 / 0.025) 1px, transparent 1px);
+    background-size:
+      96px 96px,
+      96px 96px,
+      16px 16px,
+      16px 16px;
+  }
+
+  body {
+    @apply font-sans text-ink antialiased;
+    margin: 0;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+
+  /* Numbers are the point of this app; they should never reflow as they tick. */
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@layer components {
+  .eyebrow {
+    @apply font-mono text-[11px] uppercase tracking-[0.14em] text-faint;
+  }
+
+  .panel {
+    @apply rounded-sm border border-rule bg-card;
+  }
+
+  .field-label {
+    @apply mb-1.5 block font-mono text-[11px] uppercase tracking-[0.12em] text-muted;
+  }
+
+  .field {
+    @apply w-full rounded-sm border border-rule bg-white px-3 py-2 text-[15px]
+           text-ink placeholder:text-faint focus:border-accent focus:outline-none;
+  }
+
+  /* Grouped rather than composed: Tailwind v4's `@apply` takes utilities, not
+     other component classes, so `.btn-primary { @apply btn }` does not work. */
+  .btn,
+  .btn-primary,
+  .btn-quiet {
+    @apply inline-flex cursor-pointer items-center justify-center gap-2 rounded-sm border px-4 py-2
+           font-mono text-[12px] uppercase tracking-[0.1em] transition-colors
+           disabled:cursor-not-allowed disabled:opacity-45;
+  }
+
+  .btn-primary {
+    @apply border-ink bg-ink text-paper hover:bg-[#22323f];
+  }
+
+  .btn-quiet {
+    @apply border-rule-strong bg-transparent text-muted hover:border-ink hover:text-ink;
+  }
+}
+
+/* One orchestrated reveal: the calibration bars draw themselves in on load,
+   the way a plotted measurement appears. Nothing else animates. */
+@keyframes draw-in {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+.draw-in {
+  animation: draw-in 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  transform-origin: var(--draw-origin, left);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .draw-in {
+    animation: none;
+  }
+}
