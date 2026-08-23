@@ -210,7 +210,13 @@ export function createApp(deps: AppDeps): express.Express {
     "/api/posts/:id",
     handle((req, res) => {
       const input = parseBody(UpdatePostSchema, req.body);
-      const post = repository.update(param(req, "id"), input, now());
+
+      // Neither draft nor archived has a slot, so moving into either releases
+      // one. Otherwise a post taken out of the queue keeps a stale timestamp
+      // that the UI still displays.
+      const releaseSlot = input.status !== undefined ? { scheduledFor: null } : {};
+
+      const post = repository.update(param(req, "id"), { ...input, ...releaseSlot }, now());
       if (!post) throw new HttpError(404, "post not found");
       res.json({ post });
     }),
@@ -234,6 +240,9 @@ export function createApp(deps: AppDeps): express.Express {
       if (existing.status === "published") {
         throw new HttpError(409, "post has already been published");
       }
+      if (existing.status === "archived") {
+        throw new HttpError(409, "restore the post before scheduling it");
+      }
 
       const post = repository.update(id, { status: "scheduled", scheduledFor }, now());
       res.json({ post });
@@ -248,6 +257,11 @@ export function createApp(deps: AppDeps): express.Express {
       if (!existing) throw new HttpError(404, "post not found");
       if (existing.status === "published") {
         throw new HttpError(409, "post has already been published");
+      }
+      // Archived means deliberately shelved. Publishing one would pull it into
+      // the measured corpus that trains the playbook, so restore it first.
+      if (existing.status === "archived") {
+        throw new HttpError(409, "restore the post before publishing it");
       }
 
       const timestamp = now();

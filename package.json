@@ -18,14 +18,16 @@
     "dev:server": "npm run dev --workspace server",
     "dev:client": "npm run dev --workspace client",
     "build": "npm run build --workspace client",
-    "typecheck": "npm run typecheck --workspaces --if-present && tsc -p tsconfig.scripts.json",
+    "typecheck": "npm run typecheck --workspaces --if-present && tsc -p tsconfig.tools.json",
     "lint": "eslint .",
     "test": "vitest run",
     "test:watch": "vitest",
-    "eval:models": "tsx scripts/model-eval.ts"
+    "eval:models": "tsx scripts/model-eval.ts",
+    "test:e2e": "playwright test"
   },
   "devDependencies": {
     "@eslint/js": "^9.17.0",
+    "@playwright/test": "^1.50.0",
     "@types/node": "^22.10.2",
     "@vitest/coverage-v8": "^4.0.0",
     "concurrently": "^9.1.0",
