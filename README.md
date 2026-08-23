@@ -41,13 +41,14 @@ loader.
 ## Quickstart
 
 ```bash
-npm install
+corepack enable           # pnpm, at the version this repo pins
+pnpm install
 cp .env.example .env      # add your ANTHROPIC_API_KEY
-npm run seed              # optional: a fake history so the playbook has something to show
-npm run dev               # API on :8787, UI on :5173
+pnpm seed                 # optional: a fake history so the playbook has something to show
+pnpm dev                  # API on :8787, UI on :5173
 ```
 
-`npm run seed` writes nine invented posts with invented numbers, so the
+`pnpm seed` writes nine invented posts with invented numbers, so the
 learning loop is visible immediately instead of after a month of publishing. It
 refuses to run against a database that already has posts in it, so it cannot
 mix fake numbers into real ones.
@@ -86,7 +87,7 @@ The default is `claude-haiku-4-5` — the cheapest current model. That was not
 the obvious answer, and it is not a guess:
 
 ```bash
-npm run eval:models
+pnpm eval:models
 ```
 
 The script drafts 18 posts on each model from cheapest upward and stops at the
@@ -150,7 +151,7 @@ minimum the marker is silently ignored — no error, no charge, no cache entry.
 This app's system turn is around 1,200 tokens, so caching engages on sonnet and
 opus (confirmed: billed input drops from 1,534 tokens to 53) and does nothing at
 all on the default model. Haiku is still far cheaper without it, which is why it
-remains the default. `npm run eval:models` prints whether caching actually hit,
+remains the default. `pnpm eval:models` prints whether caching actually hit,
 rather than assuming it did.
 
 ## The interface
@@ -182,11 +183,18 @@ instrument because that is what it is.
 ## Development
 
 ```bash
-npm test          # unit tests (vitest)
-npm run test:e2e  # end-to-end (playwright)
-npm run typecheck # tsc across every workspace, plus scripts and e2e
-npm run lint      # eslint
+pnpm test          # unit tests (vitest)
+pnpm test:e2e      # end-to-end (playwright)
+pnpm typecheck     # tsc across every workspace, plus scripts and e2e
+pnpm lint          # eslint
 ```
+
+The repo uses **pnpm**, pinned by the `packageManager` field so CI and local
+development cannot drift. `corepack enable` is enough to get the right version;
+no global install needed. Note that pnpm 10 does not run dependency build
+scripts unless they are allow-listed — `better-sqlite3`, `esbuild` and
+`@tailwindcss/oxide` are named in `pnpm-workspace.yaml`, and adding a dependency
+that needs to compile something means adding it there too.
 
 The end-to-end suite runs the production bundle against a real server, a real
 SQLite database and the real scheduler. Only the two model-backed routes are
