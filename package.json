@@ -6,19 +6,15 @@
   "description": "Drafts, schedules and scores LinkedIn content, and feeds real engagement data back into generation.",
   "license": "MIT",
   "engines": {
-    "node": "^20.19.0 || >=22.12.0"
+    "node": "^20.19.0 || >=22.12.0",
+    "pnpm": ">=10"
   },
-  "workspaces": [
-    "packages/*",
-    "server",
-    "client"
-  ],
   "scripts": {
-    "dev": "concurrently -n server,client -c cyan,magenta \"npm:dev:server\" \"npm:dev:client\"",
-    "dev:server": "npm run dev --workspace server",
-    "dev:client": "npm run dev --workspace client",
-    "build": "npm run build --workspace client",
-    "typecheck": "npm run typecheck --workspaces --if-present && tsc -p tsconfig.tools.json",
+    "dev": "pnpm -r --parallel --if-present dev",
+    "dev:server": "pnpm --filter @autopilot/server dev",
+    "dev:client": "pnpm --filter @autopilot/client dev",
+    "build": "pnpm --filter @autopilot/client build",
+    "typecheck": "pnpm -r --if-present typecheck && tsc -p tsconfig.tools.json",
     "lint": "eslint .",
     "test": "vitest run",
     "test:watch": "vitest",
@@ -31,7 +27,6 @@
     "@playwright/test": "^1.50.0",
     "@types/node": "^22.10.2",
     "@vitest/coverage-v8": "^4.0.0",
-    "concurrently": "^9.1.0",
     "eslint": "^9.17.0",
     "globals": "^15.14.0",
     "jsdom": "^25.0.1",
@@ -39,5 +34,6 @@
     "typescript": "^5.7.2",
     "typescript-eslint": "^8.18.0",
     "vitest": "^4.0.0"
-  }
+  },
+  "packageManager": "pnpm@10.15.0"
 }

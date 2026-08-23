@@ -2,7 +2,7 @@
  * Fills the database with a plausible history so the playbook has something to
  * show.
  *
- * Run with: npm run seed
+ * Run with: pnpm seed
  *
  * Every post here is invented, and so are the numbers attached to them. This
  * exists so the interface can be explored and the learning loop demonstrated

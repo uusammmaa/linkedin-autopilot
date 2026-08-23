@@ -8,6 +8,8 @@ coverage/
 !.env.example
 *.log
 npm-debug.log*
+pnpm-debug.log*
+.pnpm-store/
 .DS_Store
 data/*.db
 data/*.db-journal

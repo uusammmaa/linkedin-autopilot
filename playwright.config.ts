@@ -28,7 +28,7 @@ export default defineConfig({
     {
       // A throwaway database per run, and no API key: the app must be fully
       // usable without one, and these tests prove it stays that way.
-      command: "npm run start --workspace server",
+      command: "pnpm --filter @autopilot/server start",
       env: {
         DATABASE_PATH: ":memory:",
         ANTHROPIC_API_KEY: "",
@@ -41,7 +41,7 @@ export default defineConfig({
       stdout: "ignore",
     },
     {
-      command: "npm run build --workspace client && npm run preview --workspace client",
+      command: "pnpm --filter @autopilot/client build && pnpm --filter @autopilot/client preview",
       env: { API_TARGET: "http://localhost:8788" },
       url: "http://localhost:4173",
       reuseExistingServer: false,

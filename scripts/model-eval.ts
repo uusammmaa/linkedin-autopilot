@@ -1,7 +1,7 @@
 /**
  * Picks the cheapest model that is actually good enough for this job.
  *
- * Run with: npm run eval:models
+ * Run with: pnpm eval:models
  *
  * Models are tried from cheapest upward and the run stops at the first one
  * that clears the bar, so a passing cheap model costs nothing to confirm.
