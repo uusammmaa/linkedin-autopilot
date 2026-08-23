@@ -405,3 +405,72 @@ describe("regressions", () => {
     expect(response.body.variants[0].fabricationFlags).toEqual([]);
   });
 });
+
+describe("archived posts stay out of the corpus", () => {
+  async function archive(body: string): Promise<string> {
+    const created = await request(app).post("/api/posts").send({ body }).expect(201);
+    const id = created.body.post.id as string;
+    await request(app).patch(`/api/posts/${id}`).send({ status: "archived" }).expect(200);
+    return id;
+  }
+
+  it("refuses to publish one", async () => {
+    // Archiving is a deliberate act. Publishing an archived post would pull it
+    // into the measured corpus that trains the playbook.
+    const id = await archive("Shelved on purpose.");
+    const response = await request(app).post(`/api/posts/${id}/publish`).expect(409);
+    expect(response.body.error).toContain("restore");
+  });
+
+  it("refuses to schedule one", async () => {
+    const id = await archive("Shelved on purpose.");
+    await request(app)
+      .post(`/api/posts/${id}/schedule`)
+      .send({ scheduledFor: "2027-01-01T09:00:00.000Z" })
+      .expect(409);
+  });
+
+  it("can be restored and then published normally", async () => {
+    const id = await archive("Shelved, then wanted after all.");
+    await request(app).patch(`/api/posts/${id}`).send({ status: "draft" }).expect(200);
+    await request(app).post(`/api/posts/${id}/publish`).expect(200);
+  });
+});
+
+describe("leaving the queue releases the slot", () => {
+  it("clears scheduledFor when a queued post goes back to draft", async () => {
+    // Otherwise the post keeps a timestamp the UI still displays, describing a
+    // slot that will never fire.
+    const created = await request(app).post("/api/posts").send({ body: "Queued." }).expect(201);
+    const id = created.body.post.id as string;
+
+    await request(app)
+      .post(`/api/posts/${id}/schedule`)
+      .send({ scheduledFor: "2027-01-01T09:00:00.000Z" })
+      .expect(200);
+
+    const back = await request(app)
+      .patch(`/api/posts/${id}`)
+      .send({ status: "draft" })
+      .expect(200);
+
+    expect(back.body.post.status).toBe("draft");
+    expect(back.body.post.scheduledFor).toBeNull();
+  });
+
+  it("leaves the slot alone when only the body is edited", async () => {
+    const created = await request(app).post("/api/posts").send({ body: "Queued." }).expect(201);
+    const id = created.body.post.id as string;
+    await request(app)
+      .post(`/api/posts/${id}/schedule`)
+      .send({ scheduledFor: "2027-01-01T09:00:00.000Z" })
+      .expect(200);
+
+    const edited = await request(app)
+      .patch(`/api/posts/${id}`)
+      .send({ body: "Queued, with a typo fixed." })
+      .expect(200);
+
+    expect(edited.body.post.scheduledFor).toBe("2027-01-01T09:00:00.000Z");
+  });
+});

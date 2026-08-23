@@ -99,10 +99,15 @@ function PostRow({ post, onChanged }: { post: Post; onChanged: () => void }) {
       </div>
 
       {panel === "schedule" && (
-        <SchedulePanel busy={busy} onSubmit={(when) => act(() => api.schedulePost(post.id, when))} />
+        <SchedulePanel
+          id={post.id}
+          busy={busy}
+          onSubmit={(when) => act(() => api.schedulePost(post.id, when))}
+        />
       )}
       {panel === "metrics" && (
         <MetricsPanel
+          id={post.id}
           busy={busy}
           initial={post.metrics}
           onSubmit={(metrics) => act(() => api.recordMetrics(post.id, metrics))}
@@ -110,7 +115,10 @@ function PostRow({ post, onChanged }: { post: Post; onChanged: () => void }) {
       )}
 
       <div className="flex flex-wrap items-center gap-2 border-t border-rule px-4 py-3">
-        {post.status !== "published" && (
+        {/* Only a live post can be published. An archived post was shelved on
+            purpose, and publishing it would pull it into the measured corpus
+            that trains the playbook. */}
+        {(post.status === "draft" || post.status === "scheduled") && (
           <>
             <button
               className="btn-quiet"
@@ -127,6 +135,18 @@ function PostRow({ post, onChanged }: { post: Post; onChanged: () => void }) {
               Publish now
             </button>
           </>
+        )}
+
+        {/* A way out of the queue. Without this, cancelling a slot means
+            deleting the post, since the scheduler fires regardless. */}
+        {post.status === "scheduled" && (
+          <button
+            className="btn-quiet"
+            disabled={busy}
+            onClick={() => act(() => api.updatePost(post.id, { status: "draft" }))}
+          >
+            Take out of queue
+          </button>
         )}
 
         {post.status === "published" && (
@@ -146,7 +166,7 @@ function PostRow({ post, onChanged }: { post: Post; onChanged: () => void }) {
           Copy
         </button>
 
-        {post.status === "draft" && (
+        {(post.status === "draft" || post.status === "scheduled") && (
           <button
             className="btn-quiet"
             disabled={busy}
@@ -179,17 +199,28 @@ function PostRow({ post, onChanged }: { post: Post; onChanged: () => void }) {
   );
 }
 
-function SchedulePanel({ busy, onSubmit }: { busy: boolean; onSubmit: (iso: string) => void }) {
+function SchedulePanel({
+  id,
+  busy,
+  onSubmit,
+}: {
+  id: string;
+  busy: boolean;
+  onSubmit: (iso: string) => void;
+}) {
   const [when, setWhen] = useState(defaultSlot);
+  // Ids are scoped to the post: two rows can have their panels open at once,
+  // and a shared id would point every label at the first row's input.
+  const slotId = `slot-${id}`;
 
   return (
     <div className="border-t border-rule bg-paper/40 px-4 py-3">
-      <label className="field-label" htmlFor="slot">
+      <label className="field-label" htmlFor={slotId}>
         Publish at
       </label>
       <div className="flex flex-wrap items-center gap-2">
         <input
-          id="slot"
+          id={slotId}
           type="datetime-local"
           className="field max-w-60"
           value={when}
@@ -219,42 +250,53 @@ const FIELDS: Array<{ key: keyof PostMetrics; label: string }> = [
 ];
 
 function MetricsPanel({
+  id,
   busy,
   initial,
   onSubmit,
 }: {
+  id: string;
   busy: boolean;
   initial: PostMetrics | null;
   onSubmit: (metrics: PostMetrics) => void;
 }) {
   const [values, setValues] = useState<Record<keyof PostMetrics, string>>(() => ({
-    impressions: String(initial?.impressions ?? ""),
-    reactions: String(initial?.reactions ?? ""),
-    comments: String(initial?.comments ?? ""),
-    reshares: String(initial?.reshares ?? ""),
-    clicks: String(initial?.clicks ?? ""),
+    impressions: initial ? String(initial.impressions) : "",
+    reactions: initial ? String(initial.reactions) : "",
+    comments: initial ? String(initial.comments) : "",
+    reshares: initial ? String(initial.reshares) : "",
+    clicks: initial ? String(initial.clicks) : "",
   }));
 
   const parsed: PostMetrics = {
-    impressions: Number(values.impressions) || 0,
-    reactions: Number(values.reactions) || 0,
-    comments: Number(values.comments) || 0,
-    reshares: Number(values.reshares) || 0,
-    clicks: Number(values.clicks) || 0,
+    impressions: toCount(values.impressions),
+    reactions: toCount(values.reactions),
+    comments: toCount(values.comments),
+    reshares: toCount(values.reshares),
+    clicks: toCount(values.clicks),
   };
+
+  // Impressions is the one field that must be real. A post recorded with zero
+  // impressions is dropped from the corpus by `isMeasurable`, so a mistyped
+  // save would remove the "no numbers recorded yet" warning while the post
+  // silently never reaches the playbook — wrong in both directions at once.
+  const impressionsGiven = values.impressions.trim() !== "";
 
   return (
     <div className="border-t border-rule bg-paper/40 px-4 py-3">
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
         {FIELDS.map(({ key, label }) => (
           <div key={key}>
-            <label className="field-label" htmlFor={`m-${key}`}>
+            <label className="field-label" htmlFor={`m-${key}-${id}`}>
               {label}
             </label>
             <input
-              id={`m-${key}`}
-              type="number"
-              min={0}
+              id={`m-${key}-${id}`}
+              // Text rather than number, so pasting "1,234" straight out of
+              // LinkedIn's analytics works. A number input silently discards
+              // the whole value the moment it sees a separator.
+              type="text"
+              inputMode="numeric"
               className="field tabular"
               placeholder="0"
               value={values[key]}
@@ -263,15 +305,32 @@ function MetricsPanel({
           </div>
         ))}
       </div>
-      <button className="btn-primary mt-3" disabled={busy} onClick={() => onSubmit(parsed)}>
-        Save numbers
-      </button>
+
+      <div className="mt-3 flex flex-wrap items-center gap-3">
+        <button
+          className="btn-primary"
+          disabled={busy || !impressionsGiven}
+          onClick={() => onSubmit(parsed)}
+        >
+          Save numbers
+        </button>
+        {!impressionsGiven && (
+          <span className="font-mono text-[11px] text-faint">Impressions is required</span>
+        )}
+      </div>
+
       <p className="mt-2 font-mono text-[11px] text-faint">
-        Copy these off LinkedIn's own analytics. A post that genuinely got nothing is worth
-        recording as zeros — that is a real result.
+        Copy these off LinkedIn&rsquo;s own analytics. A post that genuinely got nothing is worth
+        recording as zeros &mdash; that is a real result.
       </p>
     </div>
   );
+}
+
+/** Digits only, so "1,234" and "1 234" both read as 1234. */
+function toCount(value: string): number {
+  const digits = value.replace(/[^\d]/g, "");
+  return digits === "" ? 0 : Number(digits);
 }
 
 function defaultSlot(): string {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Post } from "@autopilot/core";
 import { api, ApiError, type Analytics } from "./api";
 import { Compose } from "./components/Compose";
@@ -20,16 +20,27 @@ export function App() {
   const [loading, setLoading] = useState(true);
   const [offline, setOffline] = useState<string | null>(null);
 
+  // Refreshes come from two places at once: the poll below, and every
+  // mutation. Without sequencing they can resolve out of order — a poll that
+  // started before a delete can land after it and put the deleted post back on
+  // screen, where clicking Delete again produces a confusing 404. Only the
+  // newest request is allowed to write.
+  const generation = useRef(0);
+
   const refresh = useCallback(async () => {
+    const mine = ++generation.current;
     try {
       const [postList, stats] = await Promise.all([api.listPosts(), api.analytics()]);
+      if (mine !== generation.current) return;
+
       setPosts(postList.posts);
       setAnalytics(stats);
       setOffline(null);
     } catch (cause) {
+      if (mine !== generation.current) return;
       setOffline(cause instanceof ApiError ? cause.message : "Something went wrong.");
     } finally {
-      setLoading(false);
+      if (mine === generation.current) setLoading(false);
     }
   }, []);
 

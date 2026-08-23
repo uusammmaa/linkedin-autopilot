@@ -238,3 +238,66 @@ test("keeps working when the API goes away", async ({ page }) => {
   await page.reload();
   await expect(page.getByText(/Can't reach the API/)).toBeVisible();
 });
+
+test("offers no way to publish an archived post", async ({ page }) => {
+  // Archiving is deliberate. The button is gone from the row, and the server
+  // refuses it too — belt and braces, because publishing an archived post
+  // would pull it into the corpus that trains the playbook.
+  await stubDrafts(page, ["Shelved on purpose."]);
+  await writeBrief(page);
+  await page.getByRole("button", { name: "Save to queue" }).click();
+  await page.getByRole("button", { name: "Queue", exact: true }).click();
+
+  const post = page.locator("li.panel").first();
+  await post.getByRole("button", { name: "Archive" }).click();
+  await expect(page.getByRole("heading", { name: "Archived" })).toBeVisible();
+
+  await expect(post.getByRole("button", { name: "Publish now" })).toBeHidden();
+  await expect(post.getByRole("button", { name: "Schedule" })).toBeHidden();
+  await expect(post.getByRole("button", { name: "Restore" })).toBeVisible();
+});
+
+test("a queued post can be taken back out of the queue", async ({ page }) => {
+  // Without this the only way to stop the scheduler firing is to delete the
+  // post outright.
+  await stubDrafts(page, ["Queued, then reconsidered."]);
+  await writeBrief(page);
+  await page.getByRole("button", { name: "Save to queue" }).click();
+  await page.getByRole("button", { name: "Queue", exact: true }).click();
+
+  const post = page.locator("li.panel").first();
+  await post.getByRole("button", { name: "Schedule" }).click();
+  await post.getByRole("button", { name: "Queue it" }).click();
+  await expect(page.getByRole("heading", { name: "Queued" })).toBeVisible();
+  await expect(page.getByText(/^slot /)).toBeVisible();
+
+  await post.getByRole("button", { name: "Take out of queue" }).click();
+  await expect(page.getByRole("heading", { name: "Drafts" })).toBeVisible();
+  // The slot is released, not left behind describing a time that will never fire.
+  await expect(page.getByText(/^slot /)).toBeHidden();
+});
+
+test("accepts impressions pasted with a thousands separator", async ({ page }) => {
+  // LinkedIn's analytics render impressions as "4,200". A number input would
+  // silently discard the whole value, record a zero, and drop the post out of
+  // the corpus while the "no numbers recorded yet" warning disappeared.
+  await stubDrafts(page, ["A post about to be measured."]);
+  await writeBrief(page);
+  await page.getByRole("button", { name: "Save to queue" }).click();
+  await page.getByRole("button", { name: "Queue", exact: true }).click();
+
+  const post = page.locator("li.panel").first();
+  await post.getByRole("button", { name: "Publish now" }).click();
+  await post.getByRole("button", { name: "Record numbers" }).click();
+
+  // Save is refused until impressions is actually filled in.
+  await expect(post.getByRole("button", { name: "Save numbers" })).toBeDisabled();
+  await expect(post.getByText("Impressions is required")).toBeVisible();
+
+  await post.getByLabel("Impressions").fill("4,200");
+  await post.getByLabel("Reactions").fill("88");
+  await post.getByRole("button", { name: "Save numbers" }).click();
+
+  await expect(post.getByText(/4,200 impressions/)).toBeVisible();
+  await expect(page.getByText("1 measured")).toBeVisible();
+});

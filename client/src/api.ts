@@ -77,8 +77,10 @@ async function send<T>(path: string, init?: RequestInit): Promise<T> {
       headers: init?.body ? { "Content-Type": "application/json" } : undefined,
     });
   } catch {
-    // A network-level failure here almost always means one thing.
-    throw new ApiError("Can't reach the API. Is the server running on :8787?", 0);
+    // A network-level failure here almost always means one thing. The port is
+    // configurable, so it is deliberately not named — pointing someone at the
+    // wrong port is worse than not naming one.
+    throw new ApiError("Can't reach the API. Is the server running?", 0);
   }
 
   if (response.status === 204) return undefined as T;

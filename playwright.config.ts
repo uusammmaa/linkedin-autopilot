@@ -14,7 +14,10 @@ export default defineConfig({
   workers: 1,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
-  reporter: process.env.CI ? "line" : "list",
+  // On CI, `line` alone writes no playwright-report/ directory, so the
+  // artifact upload would collect nothing. The html reporter produces it; the
+  // traces from `trace` land in test-results/, which CI uploads too.
+  reporter: process.env.CI ? [["line"], ["html", { open: "never" }]] : "list",
   use: {
     baseURL: "http://localhost:4173",
     trace: "on-first-retry",
